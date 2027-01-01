@@ -584,7 +584,7 @@ body::after{content:"";position:fixed;left:0;right:0;bottom:0;height:28px;backgr
                         <button class="btn-primary" style="height:16px;flex:1;font-size:5px;padding:0;background:#dc2626;" onclick="removeLocalVideo()">REMOVE</button>
                     </div>
                 </div>
-                <input id="localVideoFile" type="file" accept="video/mp4,video/webm,.mp4,.m4v,.webm" multiple class="side-input" aria-label="Add multiple PC videos" onchange="loadLocalVideo(event)">
+                <input id="localVideoFile" type="file" accept="video/*,.mp4,.m4v,.webm,.mov,.mkv" multiple class="side-input" aria-label="Add multiple PC videos" onchange="loadLocalVideo(event)">
                 <div id="localVideoPlaylistControls" class="local-video-playlist-controls" aria-label="PC video playlist controls">
                     <button type="button" class="btn-primary" style="height:19px;flex:0 0 42px;font-size:6px;padding:0 2px;background:#2563eb;" onclick="document.getElementById('localVideoFile').click()">ADD VIDEO</button>
                     <span id="localVideoCurrentName" title="No video loaded">No video loaded</span>
@@ -634,7 +634,7 @@ body::after{content:"";position:fixed;left:0;right:0;bottom:0;height:28px;backgr
 
             <div class="row-flex l-shape-control-row" style="background:rgba(0,0,0,.5);padding:2px 3px;border-radius:4px;gap:3px;">
                 <span class="l-mini-label" style="font-size:7px;font-weight:bold;color:#ffcccc;white-space:nowrap;">BG:</span>
-                <input type="file" id="bgImgInput" accept="image/*" class="side-input" style="height:20px;width:70px;font-size:7px;flex:1 1 68px;min-width:0;" onchange="loadBgImage(event)">
+                <input type="file" id="bgImgInput" accept="image/*" multiple class="side-input" style="height:20px;width:70px;font-size:7px;flex:1 1 68px;min-width:0;" onchange="loadBgImage(event)">
                 <button id="bgImgPower" class="btn-primary" style="background:#475569;height:20px;width:27px;font-size:7px;padding:0;" onclick="clearBgImage()" disabled>OFF</button>
                 <span class="l-mini-label" style="font-size:7px;font-weight:bold;color:#ffcccc;white-space:nowrap;">L-SHAPE:</span>
                 <input type="file" id="lShapeImageInput" accept="image/*" multiple class="side-input" style="height:20px;width:70px;font-size:7px;flex:1 1 68px;min-width:0;" onchange="loadLShapeImage(event)" title="L-SHAPE इमेज चुनें">
@@ -645,7 +645,7 @@ body::after{content:"";position:fixed;left:0;right:0;bottom:0;height:28px;backgr
 
             <div class="row-flex" style="background: rgba(0,0,0,0.5); padding: 2px 4px; border-radius: 4px; gap: 3px;">
                 <span style="font-size:8px; font-weight:bold; color:#ffcccc; width:28px;">LOGO:</span>
-                <input type="file" id="logoImgInput" accept="image/*" class="side-input" style="height:20px; font-size:7px; flex:1;" onchange="loadLogoImage(event)">
+                <input type="file" id="logoImgInput" accept="image/*" multiple class="side-input" style="height:20px; font-size:7px; flex:1;" onchange="loadLogoImage(event)">
                 <span style="font-size:7px; color:#ffcccc;">SZ:</span>
                 <button class="btn-icon" style="width:15px; height:15px; font-size:7px;" onclick="adjustLogoSize(-4)">➖</button>
                 <button class="btn-icon" style="width:15px; height:15px; font-size:7px;" onclick="adjustLogoSize(4)">➕</button>
@@ -3377,7 +3377,7 @@ async function restoreSavedLocalVideo() {
 }
 
 function isSupportedLocalVideo(file) {
-    return !!file && (/^video\/(mp4|webm)$/i.test(file.type) || /\.(mp4|m4v|webm)$/i.test(file.name || ""));
+    return !!file && (/^video\//i.test(file.type) || /\.(mp4|m4v|webm|mov|mkv|3gp)$/i.test(file.name || ""));
 }
 
 function revokeLocalVideoObjectUrls() {
@@ -3962,10 +3962,10 @@ function initMasterStream() {
         masterStream = masterCanvas.captureStream(OUTPUT_FPS);
         masterStream.addTrack(audioDest.stream.getAudioTracks()[0]);
     }
-    if (!masterRenderLoop && (isLocalRecording || isLiveStreaming || isNinjaPublishing || studioSbReady)) {
+    if (!masterRenderLoop && (isLocalRecording || isLiveStreaming || isNinjaPublishing || studioSbReady || window.__androidRtmpActive)) {
         let lastRenderAt = performance.now();
         const render = () => {
-            if (!isLocalRecording && !isLiveStreaming && !isNinjaPublishing && !studioSbReady) {
+            if (!isLocalRecording && !isLiveStreaming && !isNinjaPublishing && !studioSbReady && !window.__androidRtmpActive) {
                 masterRenderLoop = null;
                 return;
             }
@@ -9258,9 +9258,10 @@ body.browser-capture-active #ninjaOutPanel.open {
 <script id="android-zero-capture-rtmp-bridge">
 (function initAndroidZeroCaptureRtmpBridge() {
     if (!window.AndroidRTMP || !window.AndroidRTMP.isAvailable || !window.AndroidRTMP.isAvailable()) {
-        return; // Running in normal browser — leave existing PC / WSS / WHIP modes untouched
+        return; // Normal browser — keep existing PC / WSS / WHIP modes untouched
     }
 
+    window.__androidRtmpActive = false;
     const activeTargets = new Set();
     let encoderRunning = false;
     let videoEncoder = null;
@@ -9268,6 +9269,8 @@ body.browser-capture-active #ninjaOutPanel.open {
     let videoReader = null;
     let audioReader = null;
     let frameCount = 0;
+    let rtmpTimerInt = null;
+    let rtmpSeconds = 0;
 
     function uint8ToBase64(bytes) {
         let binary = "";
@@ -9282,19 +9285,79 @@ body.browser-capture-active #ninjaOutPanel.open {
         try { if (typeof showToast === "function") showToast(msg, !!isError); } catch (_) {}
         try {
             const el = document.getElementById("globalStatus");
-            if (el) el.textContent = msg.slice(0, 42);
+            if (el) el.textContent = String(msg || "").slice(0, 46);
         } catch (_) {}
+    }
+
+    function setLiveUiState(isLive, label) {
+        const gs = document.getElementById("globalStatus");
+        const sp = document.getElementById("streamSpeed");
+        const ts = document.getElementById("liveTimerText");
+        if (gs) {
+            gs.textContent = label || (isLive ? "LIVE • DIRECT RTMPS" : "OFFLINE");
+            gs.classList.toggle("live", !!isLive);
+        }
+        if (sp) {
+            sp.style.display = isLive ? "block" : "none";
+            if (isLive) {
+                sp.textContent = "DIRECT RTMPS • 720p30";
+                sp.style.color = "#48e27f";
+            }
+        }
+        if (isLive) {
+            if (!rtmpTimerInt) {
+                rtmpSeconds = 0;
+                if (ts) { ts.style.display = "block"; ts.textContent = "00:00"; }
+                rtmpTimerInt = setInterval(() => {
+                    rtmpSeconds++;
+                    if (ts) {
+                        const m = Math.floor(rtmpSeconds / 60).toString().padStart(2, "0");
+                        const s = (rtmpSeconds % 60).toString().padStart(2, "0");
+                        ts.textContent = `${m}:${s}`;
+                    }
+                }, 1000);
+            }
+        } else {
+            if (rtmpTimerInt) { clearInterval(rtmpTimerInt); rtmpTimerInt = null; }
+            if (ts) { ts.style.display = "none"; ts.textContent = "00:00"; }
+        }
+    }
+
+    function collectConfiguredRtmpTargets() {
+        const defs = [
+            { id: "fb1", urlId: "fb1RtmpUrl", keyId: "fb1StreamKey" },
+            { id: "fb2", urlId: "fb2RtmpUrl", keyId: "fb2StreamKey" },
+            { id: "yt", urlId: "ytRtmpUrl", keyId: "ytStreamKey" },
+            { id: "custom", urlId: "sideCustomUrl", keyId: "sideCustomKey" }
+        ];
+        const out = [];
+        for (const d of defs) {
+            const rtmpUrl = (document.getElementById(d.urlId)?.value || "").trim();
+            const streamKey = (document.getElementById(d.keyId)?.value || "").trim();
+            if (rtmpUrl && streamKey) out.push({ id: d.id, rtmpUrl, streamKey });
+        }
+        return out;
     }
 
     window.onAndroidRtmpStatus = function(targetId, state, message) {
         if (state === "live") {
-            updateUiStatus(`✅ ${targetId.toUpperCase()} LIVE (Direct RTMPS)`, false);
+            setLiveUiState(true, `LIVE • ${String(targetId).toUpperCase()} (RTMPS)`);
+            updateUiStatus(`✅ ${String(targetId).toUpperCase()} LIVE (Direct RTMPS)`, false);
+        } else if (state === "connecting") {
+            updateUiStatus(`📡 ${String(targetId).toUpperCase()} कनेक्ट हो रहा है...`, false);
         } else if (state === "error") {
             activeTargets.delete(targetId);
-            updateUiStatus(`⚠️ ${targetId.toUpperCase()}: ${message}`, true);
+            if (activeTargets.size === 0) {
+                stopZeroCaptureEncoding();
+                setLiveUiState(false, "RTMP ERROR");
+            }
+            updateUiStatus(`⚠️ ${String(targetId).toUpperCase()}: ${message}`, true);
         } else if (state === "stopped") {
             activeTargets.delete(targetId);
-            if (activeTargets.size === 0) stopZeroCaptureEncoding();
+            if (activeTargets.size === 0) {
+                stopZeroCaptureEncoding();
+                setLiveUiState(false, "OFFLINE");
+            }
         }
     };
 
@@ -9304,26 +9367,41 @@ body.browser-capture-active #ninjaOutPanel.open {
             updateUiStatus("⚠️ WebCodecs उपलब्ध नहीं — Android System WebView अपडेट करें।", true);
             return false;
         }
-        const canvas = document.getElementById("masterCanvas");
+
+        // FIX: Use the JS masterCanvas variable directly (it is not mounted in DOM by ID!)
+        const canvas = (typeof masterCanvas !== "undefined" && masterCanvas)
+            ? masterCanvas
+            : document.getElementById("masterCanvas");
         if (!canvas || typeof canvas.captureStream !== "function") {
             updateUiStatus("⚠️ masterCanvas नहीं मिला।", true);
             return false;
         }
 
+        // Ensure render loop stays alive while Direct RTMPS is active
+        window.__androidRtmpActive = true;
+        isLiveStreaming = true;
+
         try {
             if (typeof initMasterStream === "function") initMasterStream();
+            if (typeof audioCtx !== "undefined" && audioCtx && audioCtx.state === "suspended") {
+                await audioCtx.resume().catch(() => {});
+            }
         } catch (_) {}
 
         const canvasStream = canvas.captureStream(30);
         const videoTrack = canvasStream.getVideoTracks()[0];
         if (!videoTrack) {
+            window.__androidRtmpActive = false;
+            isLiveStreaming = false;
             updateUiStatus("⚠️ वीडियो ट्रैक नहीं मिला।", true);
             return false;
         }
 
         const sampleRate = 48000;
         const isStereo = true;
-        window.AndroidRTMP.configure(1280, 720, 30, sampleRate, isStereo);
+        try {
+            window.AndroidRTMP.configure(1280, 720, 30, sampleRate, isStereo);
+        } catch (_) {}
 
         encoderRunning = true;
         frameCount = 0;
@@ -9344,7 +9422,7 @@ body.browser-capture-active #ninjaOutPanel.open {
             codec: "avc1.42E01F", // H.264 Baseline Level 3.1
             width: 1280,
             height: 720,
-            bitrate: 3_000_000,
+            bitrate: 2_500_000,
             framerate: 30,
             avc: { format: "annexb" },
             latencyMode: "realtime"
@@ -9368,11 +9446,12 @@ body.browser-capture-active #ninjaOutPanel.open {
             } catch (_) {}
         })();
 
-        // Optional AAC audio from masterAudioDest (studio mixed audio)
+        // FIX: Use the real Web Audio destination variable `audioDest` (fallback to masterAudioDest)
         try {
-            const audioTrack = (typeof masterAudioDest !== "undefined" && masterAudioDest && masterAudioDest.stream)
-                ? masterAudioDest.stream.getAudioTracks()[0]
-                : null;
+            const destNode = (typeof audioDest !== "undefined" && audioDest)
+                ? audioDest
+                : ((typeof masterAudioDest !== "undefined" && masterAudioDest) ? masterAudioDest : null);
+            const audioTrack = destNode && destNode.stream ? destNode.stream.getAudioTracks()[0] : null;
             if (audioTrack && typeof AudioEncoder !== "undefined") {
                 audioEncoder = new AudioEncoder({
                     output: (chunk) => {
@@ -9411,6 +9490,8 @@ body.browser-capture-active #ninjaOutPanel.open {
 
     function stopZeroCaptureEncoding() {
         encoderRunning = false;
+        window.__androidRtmpActive = false;
+        isLiveStreaming = false;
         try { if (videoReader) videoReader.cancel(); } catch (_) {}
         try { if (audioReader) audioReader.cancel(); } catch (_) {}
         try { if (videoEncoder && videoEncoder.state !== "closed") videoEncoder.close(); } catch (_) {}
@@ -9419,9 +9500,15 @@ body.browser-capture-active #ninjaOutPanel.open {
         audioReader = null;
         videoEncoder = null;
         audioEncoder = null;
+        try {
+            if (!isLocalRecording && !isNinjaPublishing && !studioSbReady && typeof masterRenderLoop !== "undefined" && masterRenderLoop) {
+                clearTimeout(masterRenderLoop);
+                masterRenderLoop = null;
+            }
+        } catch (_) {}
     }
 
-    // Intercept controlStream ONLY inside Android APK so FB1/FB2/YT/Custom go directly via Native RTMPS
+    // Intercept controlStream inside Android APK so FB1/FB2/YT/Custom go directly via Native RTMPS
     const origControlStream = window.controlStream;
     window.controlStream = async function(endpoint, msg, bodyData) {
         const startMap = {
@@ -9442,14 +9529,18 @@ body.browser-capture-active #ninjaOutPanel.open {
             if (!ok) return false;
             activeTargets.add(targetId);
             window.AndroidRTMP.startTarget(targetId, bodyData.rtmpUrl, bodyData.streamKey);
+            setLiveUiState(true, `CONNECTING • ${targetId.toUpperCase()}`);
             updateUiStatus(`📡 ${targetId.toUpperCase()} डायरेक्ट RTMPS शुरू हो रहा है...`, false);
             return true;
         }
         if (stopMap[endpoint]) {
             const targetId = stopMap[endpoint];
-            window.AndroidRTMP.stopTarget(targetId);
+            try { window.AndroidRTMP.stopTarget(targetId); } catch (_) {}
             activeTargets.delete(targetId);
-            if (activeTargets.size === 0) stopZeroCaptureEncoding();
+            if (activeTargets.size === 0) {
+                stopZeroCaptureEncoding();
+                setLiveUiState(false, "OFFLINE");
+            }
             updateUiStatus(msg || `🛑 ${targetId.toUpperCase()} बंद`, false);
             return true;
         }
@@ -9458,27 +9549,48 @@ body.browser-capture-active #ninjaOutPanel.open {
         }
         return false;
     };
+
+    // FIX: Intercept main START LIVE / STOP LIVE inside Android APK so it NEVER tries
+    // to connect to a nonexistent wss://appassets.androidplatform.net/ Node.js server!
+    const origStartLive = window.startLive;
+    const origStopLive = window.stopLive;
+
+    window.startLive = async function() {
+        const relaySel = document.getElementById("mobileRelayMode");
+        const relayMode = relaySel ? relaySel.value : "pc";
+        if (relayMode === "wss" || relayMode === "whip") {
+            return origStartLive.call(this);
+        }
+        const targets = collectConfiguredRtmpTargets();
+        if (!targets.length) {
+            if (typeof toggleDestinationBar === "function") toggleDestinationBar(true);
+            updateUiStatus("⚠️ पहले DESTINATIONS में FB / YT / Custom का RTMP URL और Stream Key भरें!", true);
+            return;
+        }
+        const ok = await startZeroCaptureEncoding();
+        if (!ok) return;
+        for (const t of targets) {
+            activeTargets.add(t.id);
+            window.AndroidRTMP.startTarget(t.id, t.rtmpUrl, t.streamKey);
+        }
+        setLiveUiState(true, `CONNECTING • ${targets.length} STREAM${targets.length > 1 ? "S" : ""}`);
+        updateUiStatus(`📡 ${targets.length} डायरेक्ट RTMPS स्ट्रीम शुरू हो रही हैं...`, false);
+    };
+
+    window.stopLive = function() {
+        try {
+            if (activeTargets.size > 0) {
+                activeTargets.forEach((id) => {
+                    try { window.AndroidRTMP.stopTarget(id); } catch (_) {}
+                });
+                activeTargets.clear();
+            }
+        } catch (_) {}
+        stopZeroCaptureEncoding();
+        setLiveUiState(false, "OFFLINE");
+        try { if (typeof origStopLive === "function") origStopLive.call(this); } catch (_) {}
+    };
 })();
 </script>
 </body>
 </html>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
