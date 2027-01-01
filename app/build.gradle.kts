@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "com.dausalive.studio"
-    compileSdk = 34
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "com.dausalive.studio"
