@@ -31,10 +31,12 @@ jobs:
         run: |
           APK=$(ls app/build/outputs/apk/debug/*.apk | head -n 1)
           echo "APK: $APK"
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
           echo "===== GOOGLE SHA-1 ====="
-          keytool -printcert -jarfile "$APK" | grep -i "SHA1" || keytool -printcert -jarfile "$APK"
+          "$APKSIGNER" verify --print-certs "$APK" | grep -i "SHA-1 digest"
           echo "===== FACEBOOK KEY HASH ====="
-          keytool -printcert -rfc -jarfile "$APK" | sed -n '/BEGIN CERTIFICATE/,/END CERTIFICATE/p' | openssl x509 -outform DER | openssl sha1 -binary | openssl base64
+          HEX=$("$APKSIGNER" verify --print-certs "$APK" | grep -i "SHA-1 digest" | head -n 1 | awk '{print $NF}')
+          echo "$HEX" | xxd -r -p | openssl base64
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
