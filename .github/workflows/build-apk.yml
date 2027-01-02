@@ -29,10 +29,12 @@ jobs:
 
       - name: Print SHA-1 and Facebook Key Hash
         run: |
+          APK=$(ls app/build/outputs/apk/debug/*.apk | head -n 1)
+          echo "APK: $APK"
           echo "===== GOOGLE SHA-1 ====="
-          keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:"
+          keytool -printcert -jarfile "$APK" | grep -i "SHA1" || keytool -printcert -jarfile "$APK"
           echo "===== FACEBOOK KEY HASH ====="
-          keytool -exportcert -alias androiddebugkey -keystore ~/.android/debug.keystore -storepass android -keypass android | openssl sha1 -binary | openssl base64
+          keytool -printcert -rfc -jarfile "$APK" | sed -n '/BEGIN CERTIFICATE/,/END CERTIFICATE/p' | openssl x509 -outform DER | openssl sha1 -binary | openssl base64
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
